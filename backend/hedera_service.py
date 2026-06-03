@@ -1,32 +1,48 @@
-import requests
-import json
 import os
+import json
+from datetime import datetime, timezone
 from dotenv import load_dotenv
+from hedera import (
+    Client, AccountId, PrivateKey,
+    TopicId, TopicMessageSubmitTransaction
+)
 
 load_dotenv()
 
-HEDERA_TESTNET_URL = "https://testnet.mirrornode.hedera.com"
+def get_client():
+    account_id = AccountId.fromString(os.getenv("HEDERA_ACCOUNT_ID"))
+    private_key = PrivateKey.fromString(os.getenv("HEDERA_PRIVATE_KEY"))
+    client = Client.forTestnet()
+    client.setOperator(account_id, private_key)
+    return client
 
-def submit_to_hedera(proposal_id: int, result: str, votes_for: int, votes_against: int):
+def publish_dao_decision(transaction_id, proposal_id, risk_score, decision, votes_confirm, votes_reject):
     """
-    Simule la soumission d'un résultat DAO sur Hedera HCS.
-    En production, utiliser le SDK Hedera officiel.
+    Publie une décision DAO sur Hedera HCS.
+    decision : "FRAUD_CONFIRMED" ou "FRAUD_REJECTED"
+    Retourne (sequence_number, message_dict)
     """
-    try:
-        message = {
-            "proposal_id": proposal_id,
-            "result": result,
-            "votes_for": votes_for,
-            "votes_against": votes_against
-        }
-        
-        # Simulation - En prod remplacer par SDK Hedera
-        print(f"[HEDERA] Submitting to HCS: {json.dumps(message)}")
-        
-        # Return simulated topic ID
-        topic_id = f"0.0.{proposal_id + 1000}"
-        return topic_id
-        
-    except Exception as e:
-        print(f"[HEDERA ERROR] {str(e)}")
-        return None
+    client = get_client()
+    topic_id = TopicId.fromString(os.getenv("HEDERA_TOPIC_ID"))
+
+    message = {
+        "transaction_id": transaction_id,
+        "proposal_id": proposal_id,
+        "fraud_score": round(risk_score, 4),
+        "decision": decision,
+        "votes_confirm": votes_confirm,
+        "votes_reject": votes_reject,
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
+
+    response = (
+        TopicMessageSubmitTransaction()
+        .setTopicId(topic_id)
+        .setMessage(json.dumps(message))
+        .execute(client)
+    )
+
+    receipt = response.getReceipt(client)
+    seq = receipt.topicSequenceNumber
+    print(f"✅ Publié sur HCS — séquence #{seq}")
+    return seq, message
